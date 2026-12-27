@@ -10,7 +10,7 @@ permissions:
 jobs:
   build:
     name: Build Apple Silicon VST3
-    runs-on: macos-14
+    runs-on: macos-15
 
     steps:
       - name: Checkout pinned Reflecticon source
