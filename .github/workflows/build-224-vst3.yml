@@ -1,0 +1,86 @@
+
+name: Build Reflecticon 224 VST3
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Apple Silicon VST3
+    runs-on: macos-14
+
+    steps:
+      - name: Checkout pinned Reflecticon source
+        uses: actions/checkout@v4
+        with:
+          repository: henryafterall/reflecticon-224-fork
+          ref: 28aa8e342880ed98f3394f356a8bb8fbca713a44
+          path: source
+          persist-credentials: false
+
+      - name: Install build tools
+        run: brew install cmake ninja
+
+      - name: Download pinned JUCE
+        env:
+          JUCE_COMMIT: 2cdfca8feb300fb424002ba2c2751569e5bacb64
+        run: |
+          git clone --depth 1 --branch 8.0.14 \
+            https://github.com/juce-framework/JUCE.git \
+            "$RUNNER_TEMP/JUCE"
+
+          git -C "$RUNNER_TEMP/JUCE" fetch --depth 1 origin "$JUCE_COMMIT"
+          git -C "$RUNNER_TEMP/JUCE" checkout --detach "$JUCE_COMMIT"
+
+          test "$(git -C "$RUNNER_TEMP/JUCE" rev-parse HEAD)" = "$JUCE_COMMIT"
+
+      - name: Configure VST3 build
+        run: |
+          cmake -S source/224/juce-plugin \
+            -B source/224/juce-plugin/build \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+            -DFETCHCONTENT_SOURCE_DIR_JUCE="$RUNNER_TEMP/JUCE"
+
+      - name: Compile VST3
+        run: |
+          cmake --build source/224/juce-plugin/build \
+            --config Release \
+            --target Reflecticon224_VST3 \
+            --parallel 3
+
+      - name: Verify plugin
+        run: |
+          PLUGIN=$(find source/224/juce-plugin/build \
+            -type d -name Reflecticon224.vst3 -print -quit)
+
+          test -n "$PLUGIN"
+
+          BINARY=$(find "$PLUGIN/Contents/MacOS" \
+            -maxdepth 1 -type f -print -quit)
+
+          test -n "$BINARY"
+          lipo -info "$BINARY" | grep arm64
+          codesign --verify --deep --strict "$PLUGIN"
+
+          mkdir -p "$RUNNER_TEMP/package"
+
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$PLUGIN" \
+            "$RUNNER_TEMP/package/Reflecticon224-macOS-ARM64.zip"
+
+          shasum -a 256 \
+            "$RUNNER_TEMP/package/Reflecticon224-macOS-ARM64.zip" \
+            > "$RUNNER_TEMP/package/SHA256.txt"
+
+      - name: Upload downloadable VST3
+        uses: actions/upload-artifact@v4
+        with:
+          name: Reflecticon224-VST3-macOS-ARM64
+          path: ${{ runner.temp }}/package/*
+          retention-days: 30
